@@ -100,6 +100,8 @@ if IS_WINDOWS:
     user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
     user32.SendInput.restype = wintypes.UINT
     user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     kernel32.GetCurrentThreadId.restype = wintypes.DWORD
@@ -171,6 +173,38 @@ def foreground_pid() -> int:
     pid = wintypes.DWORD(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return int(pid.value)
+
+
+# Windows' own desktop, taskbar and Start/search surfaces: no text box to type into.
+_SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+                  "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
+                  "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"}
+
+
+def foreground_class() -> str:
+    if not IS_WINDOWS:
+        return ""
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return ""
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, 256)
+    return buf.value
+
+
+def typing_blocker() -> str | None:
+    """Why text can't be typed into the active window right now, or None if it can."""
+    if not IS_WINDOWS:
+        return None
+    if not user32.GetForegroundWindow():
+        return "none"
+    if foreground_pid() == os.getpid():
+        return "own"
+    if foreground_class() in _SHELL_CLASSES:
+        return "shell"
+    if target_is_admin_window():
+        return "admin"
+    return None
 
 
 def is_elevated(pid: int | None = None):

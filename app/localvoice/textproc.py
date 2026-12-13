@@ -109,6 +109,11 @@ def strip_prompt_echo(text: str, prompt: str | None) -> str:
     return text
 
 
+def tail_words(text: str, n: int) -> str:
+    words = text.split()
+    return " ".join(words[-n:])
+
+
 def finalize(text: str, *, fillers: bool, trailing_space: bool) -> str:
     text = text.replace("\r", " ").replace("\n", " ")  # never press Enter in the user's app
     text = re.sub(r"\s+", " ", text).strip()

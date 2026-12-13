@@ -254,7 +254,11 @@ def _fmt_eta(seconds):
 
 
 def model_title(name: str) -> tuple[str, str]:
+    if name == "distil-large-v3.5":
+        return "Old Accurate · English (no longer used)", "~1.5 GB"
     for _q, (en, multi, size, label) in config.MODELS.items():
+        if name == en == multi:
+            return f"{label} · English + Bangla", size
         if name == en:
             return f"{label} · English", size
         if name == multi:
@@ -589,7 +593,7 @@ class SettingsWindow(QWidget):
         self.move_bar.setRange(0, 1000)
         self.move_bar.hide()
         c.addWidget(self.move_bar)
-        for name in ("small.en", "distil-large-v3.5", "base.en", "large-v3-turbo", "small", "base"):
+        for name in ("small.en", "large-v3-turbo", "base.en", "small", "base", "distil-large-v3.5"):
             title_text, approx = model_title(name)
             row = DownloadRow(f"model:{name}", title_text, name, approx)
             row.action.connect(self.download_action)
@@ -703,6 +707,8 @@ class SettingsWindow(QWidget):
         if row:
             in_use = job.key == f"model:{active_model}"
             row.update_job(job, in_use)
+            if job.key == "model:distil-large-v3.5":
+                row.setVisible(job.state != "missing")  # retired model: only shown so it can be deleted
         if job.key.startswith("model:"):
             name = job.key.split(":", 1)[1]
             (self.installed.add if job.state == "done" else self.installed.discard)(name)

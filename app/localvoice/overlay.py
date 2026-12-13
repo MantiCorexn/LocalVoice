@@ -71,6 +71,10 @@ class Overlay(QWidget):
         self._set(mode, title, hint)
         self._hide_timer.start(ms)
 
+    def hold(self, mode: str, title: str, hint: str = ""):
+        """Like flash, but stays until replaced."""
+        self._set(mode, title, hint)
+
     def set_hint(self, hint: str):
         self._hint = hint
         self.update()

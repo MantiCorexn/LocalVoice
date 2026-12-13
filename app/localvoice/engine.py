@@ -77,6 +77,8 @@ class Engine:
         return self._model is not None
 
     def transcribe(self, audio: np.ndarray, settings: config.Settings) -> Result:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
         with self._lock:
             model = self._model
             if model is None:
@@ -86,26 +88,73 @@ class Engine:
             if name in config.ENGLISH_ONLY:
                 language = "en"  # an English-only model can't do anything else
             prompt = textproc.build_prompt(settings.vocabulary, language)
-            segments, info = model.transcribe(
-                audio,
-                language=None if language == "auto" else language,
-                beam_size=1 if settings.quality == "fast" else 5,
-                initial_prompt=prompt,
-                # Gentle speech detection: keep natural pauses (Whisper uses them to
-                # place full stops) and pad words so soft starts/ends aren't clipped.
-                vad_filter=True,
-                vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 2000, "speech_pad_ms": 500},
-                condition_on_previous_text=False,
-                without_timestamps=True,
-            )
-            # Whisper already drops segments it judges to be silence (no_speech_threshold).
-            parts = [seg.text.strip() for seg in segments]
-        text = " ".join(p for p in parts if p)
-        text = textproc.strip_prompt_echo(text, prompt)
-        speech = float(getattr(info, "duration_after_vad", None) or info.duration)
-        if textproc.is_hallucination(text, speech):
+
+            # Split at natural pauses into pieces Whisper can handle in ONE window.
+            # Each piece gets the punctuation prompt, and no word is cut at a
+            # 30-second window edge (both happen with one long transcribe call).
+            speech = get_speech_timestamps(audio, VadOptions(
+                threshold=0.4, min_silence_duration_ms=400, speech_pad_ms=0,
+                max_speech_duration_s=CHUNK_SECONDS - 1))
+            chunks = plan_chunks(speech, len(audio))
+            texts, detected, stats = [], language, []
+            for start, stop in chunks:
+                # Lead-in = custom words + punctuation style + the end of the previous
+                # piece, so each piece continues the same sentence style.
+                piece_prompt = " ".join(p for p in (prompt, textproc.tail_words(" ".join(texts), 30)) if p) or None
+                segments, info = model.transcribe(
+                    audio[start:stop],
+                    language=None if language == "auto" else language,
+                    beam_size=1 if settings.quality == "fast" else 5,
+                    initial_prompt=piece_prompt,
+                    vad_filter=False,  # already speech-only pieces
+                    condition_on_previous_text=True,  # within one piece (max 25 s): safe
+                    without_timestamps=False,  # Whisper's standard mode: segments end at sentence breaks
+                )
+                piece = " ".join(seg.text.strip() for seg in segments).strip()
+                piece = textproc.strip_prompt_echo(piece, piece_prompt)
+                if piece:
+                    texts.append(piece)
+                detected = info.language
+                stats.append(f"{(stop - start) / SAMPLE_RATE:.1f}s/{len(piece.split())}w/"
+                             f"{sum(piece.count(c) for c in '.,?!;:।')}p")
+            # Counts only, never the words themselves.
+            log.info("Transcribed %d piece(s) with %s: %s", len(chunks), name, " ".join(stats))
+        text = " ".join(texts)
+        speech_seconds = sum(s["end"] - s["start"] for s in speech) / 16000
+        if textproc.is_hallucination(text, speech_seconds):
             text = ""
-        return Result(text=text, speech_seconds=speech, language=info.language)
+        return Result(text=text, speech_seconds=speech_seconds, language=detected)
+
+
+CHUNK_SECONDS = 25
+SAMPLE_RATE = 16000
+
+
+def plan_chunks(speech: list[dict], total: int, max_s: float = CHUNK_SECONDS,
+                pad_s: float = 0.3) -> list[tuple[int, int]]:
+    """Group speech regions (sample offsets) into pieces of at most max_s seconds.
+
+    Pieces start and end in pauses, keep the natural pauses inside them (Whisper
+    uses those to place full stops), and never overlap.
+    """
+    max_len, pad = int(max_s * SAMPLE_RATE), int(pad_s * SAMPLE_RATE)
+    chunks: list[list[int]] = []
+    for seg in speech:
+        s, e = max(0, seg["start"] - pad), min(total, seg["end"] + pad)
+        if chunks and e - chunks[-1][0] <= max_len:
+            chunks[-1][1] = max(chunks[-1][1], e)
+        else:
+            if chunks:
+                s = max(s, chunks[-1][1])  # no overlap: never transcribe a sound twice
+            chunks.append([s, e])
+    out: list[tuple[int, int]] = []
+    for s, e in chunks:  # safety net: VAD already caps continuous speech
+        while e - s > max_len:
+            out.append((s, s + max_len))
+            s += max_len
+        if e > s:
+            out.append((s, e))
+    return out
 
 
 def pick_model(settings: config.Settings, installed: set[str]) -> tuple[str | None, str]:
@@ -113,7 +162,7 @@ def pick_model(settings: config.Settings, installed: set[str]) -> tuple[str | No
     wanted = config.model_name(settings.quality, settings.language)
     if wanted in installed:
         return wanted, ""
-    order_en = ["small.en", "distil-large-v3.5", "base.en", "large-v3-turbo", "small", "base"]
+    order_en = ["small.en", "large-v3-turbo", "distil-large-v3.5", "base.en", "small", "base"]
     order_multi = ["large-v3-turbo", "small", "base"]
     order = order_en if settings.language == "en" else order_multi
     for name in order:

@@ -80,7 +80,8 @@ class Controller(QObject):
     sig_loaded = Signal()
     sig_move = Signal(str, int, int)  # phase, done, total
 
-    IDLE, RECORDING, HANDSFREE, TRANSCRIBING, FINISHING = range(5)
+    IDLE, RECORDING, HANDSFREE, TRANSCRIBING, FINISHING, WAITING = range(6)
+    WAIT_SECONDS = 20  # how long finished text waits for you to click a text box
     TAIL_MS = 300  # keep recording briefly after release: people let go on the last syllable
 
     def __init__(self, app: QApplication, show: bool = True):
@@ -139,6 +140,9 @@ class Controller(QObject):
                 log.exception("Autostart sync failed")
 
         self._max_timer = QTimer(self, interval=500, timeout=self._check_length)
+        self._wait_timer = QTimer(self, interval=150, timeout=self._poll_target)
+        self._wait_until = 0.0
+        self._pending_text = ""
         self._forget_timer = QTimer(self, singleShot=True, interval=5 * 60 * 1000, timeout=self._forget_last)
 
         for key in self.dl.keys():
@@ -511,6 +515,10 @@ class Controller(QObject):
 
     # ---------------- dictation state machine ----------------
     def _on_press(self):
+        if self.state == self.WAITING:  # start a new dictation; the old text stays copyable
+            self._wait_timer.stop()
+            self._pending_text = ""
+            self._to_idle()
         if self.state == self.IDLE:
             self._start_recording()
         elif self.state == self.HANDSFREE:
@@ -528,6 +536,12 @@ class Controller(QObject):
             self._finish()
 
     def _on_cancel(self):
+        if self.state == self.WAITING:
+            self._wait_timer.stop()
+            self._pending_text = ""
+            self._to_idle()
+            self.overlay.flash("info", "Not typed. Text kept in tray › Copy last dictation", ms=3000)
+            return
         if self.state in (self.RECORDING, self.HANDSFREE, self.FINISHING):
             self.recorder.cancel()
         elif self.state != self.TRANSCRIBING:
@@ -624,15 +638,52 @@ class Controller(QObject):
         self.last_text = text
         self.act_copy.setEnabled(True)
         self._forget_timer.start()  # forget the last dictation after 5 minutes
-        own_text_box = isinstance(QApplication.focusWidget(), QPlainTextEdit)
-        if win32.IS_WINDOWS and win32.foreground_pid() == os.getpid() and not own_text_box:
-            self.overlay.flash("info", "Click into a text box first",
-                               "Your text is in tray menu › Copy last dictation", ms=3500)
+        blocker = self._typing_blocker()
+        if blocker:
+            # Don't lose the text: wait for the user to click into a normal text box.
+            self.state = self.WAITING
+            self._pending_text = text
+            self._wait_until = time.monotonic() + self.WAIT_SECONDS
+            title = {"admin": "Can't type into an admin window",
+                     "own": "Click where the text should go",
+                     "shell": "Click where the text should go",
+                     "none": "Click where the text should go"}[blocker]
+            self.overlay.hold("info", title, f"Click a text box · {self.WAIT_SECONDS} s · Esc cancels")
+            if self.hotkeys:
+                self.hotkeys.enable_escape(True)
+            self._wait_timer.start()
             return
-        if win32.IS_WINDOWS and win32.target_is_admin_window():
-            self.overlay.flash("error", "Can't type into an admin window",
-                               "Windows blocks this. Use tray › Copy last dictation", ms=4000)
+        self._type_now(text)
+
+    def _typing_blocker(self):
+        if not win32.IS_WINDOWS:
+            return None
+        if win32.foreground_pid() == os.getpid() and isinstance(QApplication.focusWidget(), QPlainTextEdit):
+            return None  # dictating into LocalVoice's own Custom words box is fine
+        return win32.typing_blocker()
+
+    def _poll_target(self):
+        if self.state != self.WAITING:
+            self._wait_timer.stop()
             return
+        if self._typing_blocker() is None:
+            self._wait_timer.stop()
+            text, self._pending_text = self._pending_text, ""
+            self._type_now(text)
+            return
+        left = int(self._wait_until - time.monotonic())
+        if left <= 0:
+            self._wait_timer.stop()
+            self._pending_text = ""
+            self._to_idle()
+            self.overlay.flash("info", "Text kept: tray › Copy last dictation", ms=3500)
+        else:
+            self.overlay.set_hint(f"Click a text box · {left} s · Esc cancels")
+
+    def _type_now(self, text):
+        self.state = self.TRANSCRIBING  # busy until typing completes
+        if self.hotkeys:
+            self.hotkeys.enable_escape(False)
 
         def work():
             win32.wait_for_modifiers_released()
@@ -641,6 +692,7 @@ class Controller(QObject):
         threading.Thread(target=work, name="type", daemon=True).start()
 
     def _on_typed(self, words, ok, _msg):
+        self._to_idle()
         if ok:
             self.overlay.flash("success", f"Typed {words} word{'s' if words != 1 else ''}", ms=1100)
         else:

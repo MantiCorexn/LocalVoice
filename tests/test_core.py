@@ -137,3 +137,81 @@ def test_prompt_echo_is_removed_but_real_text_kept():
     assert textproc.strip_prompt_echo("Hello.", prompt) == "Hello."
     assert textproc.strip_prompt_echo("Sure, that works.", prompt) == "Sure, that works."
     assert textproc.strip_prompt_echo("Hello. Thanks for the update, it looks good.", prompt) == ""
+
+
+# ---------------- long dictation: pause-aligned pieces ----------------
+from localvoice import engine  # noqa: E402
+
+SR = 16000
+
+
+def _speech(*ranges):
+    return [{"start": int(a * SR), "end": int(b * SR)} for a, b in ranges]
+
+
+def test_short_dictation_is_one_piece():
+    chunks = engine.plan_chunks(_speech((0.5, 3.0), (3.6, 6.0)), 7 * SR)
+    assert len(chunks) == 1 and chunks[0][0] < 0.5 * SR and chunks[0][1] > 6.0 * SR
+
+
+def test_long_dictation_split_at_pauses_under_window():
+    # 70 s of speech in ~6 s phrases with short pauses, like real dictation.
+    phrases, t = [], 0.4
+    while t < 70:
+        phrases.append((t, t + 5.6))
+        t += 6.0
+    chunks = engine.plan_chunks(_speech(*phrases), 72 * SR)
+    assert len(chunks) >= 3
+    for (s, e) in chunks:
+        assert e - s <= engine.CHUNK_SECONDS * SR  # fits one Whisper window: prompt applies
+    for (a, b), (c, d) in zip(chunks, chunks[1:]):
+        assert b <= c  # no overlap, no word transcribed twice
+    for a, b in phrases:  # every phrase lies fully inside one piece: no word cut in half
+        assert any(s <= a * SR and b * SR <= e for s, e in chunks)
+
+
+def test_transcribe_gives_every_piece_the_punctuation_prompt(monkeypatch):
+    import faster_whisper.vad as vad
+
+    calls = []
+
+    class Seg:
+        def __init__(self, text):
+            self.text = text
+
+    class Info:
+        language = "en"
+
+    class FakeModel:
+        def transcribe(self, audio, **kw):
+            calls.append((len(audio), kw))
+            return iter([Seg(f" Sentence {len(calls)}.")]), Info()
+
+    phrases = [(0.4 + 6 * i, 6.0 + 6 * i) for i in range(10)]  # ~60 s
+    monkeypatch.setattr(vad, "get_speech_timestamps", lambda audio, opts=None, **k: _speech(*phrases))
+    eng = engine.Engine()
+    eng._model, eng.loaded = FakeModel(), ("distil-large-v3.5", "cpu")
+    s = config.Settings()
+    s.vocabulary = "AIUB"
+    res = eng.transcribe(np.zeros(62 * SR, dtype=np.float32), s)
+    assert len(calls) >= 3
+    for n, kw in calls:
+        assert n <= engine.CHUNK_SECONDS * SR
+        assert kw["initial_prompt"].startswith("AIUB.") and "?" in kw["initial_prompt"]
+        assert kw["vad_filter"] is False and kw["language"] == "en"
+    assert res.text.startswith("Sentence 1.") and res.text.count(".") == len(calls)
+    # Each later piece also sees the end of the previous piece, in Whisper's standard mode.
+    assert "Sentence 1." in calls[1][1]["initial_prompt"]
+    assert calls[1][1]["initial_prompt"].index("?") < calls[1][1]["initial_prompt"].index("Sentence 1.")
+    assert all(kw["without_timestamps"] is False for _, kw in calls)
+
+
+def test_accurate_uses_full_whisper_for_both_languages_and_distil_is_only_a_stand_in():
+    s = config.Settings()
+    s.quality, s.language = "accurate", "en"
+    assert config.model_name("accurate", "en") == "large-v3-turbo"
+    assert engine.pick_model(s, {"large-v3-turbo", "distil-large-v3.5"})[0] == "large-v3-turbo"
+    name, note = engine.pick_model(s, {"distil-large-v3.5"})
+    assert name == "distil-large-v3.5" and "until" in note
+    s.language = "bn"
+    assert engine.pick_model(s, {"large-v3-turbo"})[0] == "large-v3-turbo"

@@ -43,7 +43,8 @@ Settings and the log are in `%LOCALAPPDATA%\LocalVoice`. Models go to the **Down
 ### Getting the best accuracy
 - **Microphone matters most.** A headset or USB mic beats a laptop's built-in mic.
 - **Custom words:** add names and jargon (e.g. `AIUB, ASP.NET Core, NestJS`) so Whisper spells them right.
-- **Accuracy setting:** *Balanced* (small) suits most PCs. *Accurate* is clearly better but needs a fast CPU.
+- **Accuracy setting:** *Balanced* (small) suits most PCs. *Accurate* (Whisper large-v3-turbo, one model for
+  English and Bangla) is clearly better but needs a fast CPU or the GPU.
 - **Bangla:** pick *Accurate*. Smaller Whisper models handle Bangla poorly.
 - Whisper does not "learn your voice"; it's already trained on many accents. Speak in full phrases, not single words.
 
@@ -65,7 +66,11 @@ Settings and the log are in `%LOCALAPPDATA%\LocalVoice`. Models go to the **Down
 - **Least privilege:** runs as your normal user. The local "open window" channel accepts one fixed command, from your Windows account only.
 
 ## Known limits
-- Windows blocks typing into apps running **as administrator**. LocalVoice detects this and tells you to use *Copy last dictation*.
+- Windows blocks typing into apps running **as administrator** (e.g. Task Manager). If one of those, or the
+  desktop or LocalVoice's own window, is active when your text is ready, LocalVoice holds the text for 20 seconds
+  and types it as soon as you click into a normal text box. Otherwise use *Copy last dictation*.
+- Long dictations are split at natural pauses into pieces under 25 seconds, so every part gets punctuated and no
+  word is cut at Whisper's 30-second window edge.
 - Some games and remote-desktop windows ignore synthetic Unicode typing.
 - Very short presses (< 0.35 s) count as a tap (hands-free mode), not a dictation.
 - On a slow CPU, *Accurate* can take several seconds per sentence. Use the GPU, or switch to *Balanced* or *Fast*.

@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 APP_NAME = "LocalVoice"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.1"
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,9 @@ _FORBIDDEN_VKS = _MODIFIER_VKS | {0x1B}  # 0x1B = Esc, reserved for "cancel"
 MODELS: dict[str, tuple[str, str, str, str]] = {
     "fast": ("base.en", "base", "~145 MB", "Fast"),
     "balanced": ("small.en", "small", "~480 MB", "Balanced"),
-    "accurate": ("distil-large-v3.5", "large-v3-turbo", "~1.5 GB", "Accurate"),
+    # Full Whisper (turbo) for both languages: the compressed English-only distil model
+    # punctuated long dictations poorly, so it is no longer the default.
+    "accurate": ("large-v3-turbo", "large-v3-turbo", "~1.5 GB", "Accurate"),
 }
 
 # Where each model is published (same repos faster-whisper itself uses).
