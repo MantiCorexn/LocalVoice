@@ -21,7 +21,7 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter  # n
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPlainTextEdit, QSystemTrayIcon  # noqa: E402
 
-from . import audio, config, downloads, gpu, textproc, win32  # noqa: E402
+from . import audio, config, downloads, gpu, textproc, theme, win32  # noqa: E402
 from .engine import Engine, pick_model  # noqa: E402
 from .overlay import Overlay  # noqa: E402
 from .ui import ASSETS, SettingsWindow  # noqa: E402
@@ -97,6 +97,7 @@ class Controller(QObject):
         self.icon = QIcon(str(ASSETS / "icon.png"))
         self.recorder = audio.Recorder()
         self.overlay = Overlay(level_source=lambda: self.recorder.level)
+        self.overlay.set_theme(self.s.theme)
         self.gpu_info = gpu.detect()
         self.window = SettingsWindow(self.s, self.icon, self.gpu_info)
         self.window.changed.connect(self._on_settings)
@@ -159,11 +160,7 @@ class Controller(QObject):
     def _build_tray(self):
         self.tray = QSystemTrayIcon(self.icon, self)
         menu = QMenu()
-        menu.setStyleSheet("QMenu{background:#161920;color:#E9ECF2;border:1px solid #2A303C;padding:6px;}"
-                           "QMenu::item{padding:7px 22px;border-radius:6px;}"
-                           "QMenu::item:selected{background:#26304F;}"
-                           "QMenu::item:disabled{color:#5D6575;}"
-                           "QMenu::separator{height:1px;background:#2A303C;margin:5px 8px;}")
+        menu.setStyleSheet(theme.menu_style(self.s.theme))
         self.act_open = QAction("Open LocalVoice", self, triggered=self.show_window)
         self.act_copy = QAction("Copy last dictation", self, triggered=self._copy_last)
         self.act_copy.setEnabled(False)
@@ -220,7 +217,7 @@ class Controller(QObject):
 
     # ---------------- model ----------------
     def _wanted_key(self) -> str:
-        return f"model:{config.model_name(self.s.quality, self.s.language)}"
+        return f"model:{config.model_name(self.s.quality)}"
 
     def _device_for(self, name: str) -> str:
         if (self.s.device == "gpu" and self.gpu_info and self.dl.gpu_installed()
@@ -240,8 +237,6 @@ class Controller(QObject):
             job = self.dl.job(self._wanted_key())
             if job.state in ("running", "queued", "verifying"):
                 self._on_engine("loading", "Downloading the speech model…")
-            elif self.s.language != "en":
-                self._on_engine("error", "Model needed: download the multilingual (Bangla) model under Downloads.")
             else:
                 self._on_engine("error", "Model needed: download one under Downloads.")
             self._update_processor_status()
@@ -491,10 +486,13 @@ class Controller(QObject):
         self._save()
         if "hotkey" in changed and self.hotkeys:
             self.hotkeys.set_hotkey(s.hotkey_vk, s.hotkey_mods)
-        if changed & {"quality", "language", "device"}:
+        if changed & {"quality", "device"}:
             self.window.update_job(self.dl.job(self._wanted_key()),
                                    self.engine.loaded[0] if self.engine.loaded else None)
             self._reconsider()
+        if "theme" in changed:
+            self.overlay.set_theme(s.theme)
+            self._menu.setStyleSheet(theme.menu_style(s.theme))
         if "autostart" in changed:
             try:
                 win32.set_autostart(config.APP_NAME, s.autostart)
@@ -552,7 +550,7 @@ class Controller(QObject):
 
     def _start_recording(self):
         if not getattr(self, "_usable", True):
-            self.overlay.flash("info", "This language needs a model download",
+            self.overlay.flash("info", "No speech model yet",
                                "Open LocalVoice › Downloads", ms=3000)
             return
         if not self.engine.ready and self._loader is None:

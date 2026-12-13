@@ -28,6 +28,7 @@ Settings and the log are in `%LOCALAPPDATA%\LocalVoice`. Models go to the **Down
 | Cancel | **Esc** while it's listening or transcribing. |
 | Settings | Click the tray icon, or open LocalVoice from the Start menu. |
 | Text didn't land? | Tray icon › **Copy last dictation**, then paste. |
+| Light or dark look | LocalVoice window › **Behaviour** › **Theme**. |
 
 ## Downloads, storage and the GPU
 - **Downloads** (in the LocalVoice window): every model has its own row with **Download / Pause / Resume / Cancel / Delete**,
@@ -43,10 +44,16 @@ Settings and the log are in `%LOCALAPPDATA%\LocalVoice`. Models go to the **Down
 ### Getting the best accuracy
 - **Microphone matters most.** A headset or USB mic beats a laptop's built-in mic.
 - **Custom words:** add names and jargon (e.g. `AIUB, ASP.NET Core, NestJS`) so Whisper spells them right.
-- **Accuracy setting:** *Balanced* (small) suits most PCs. *Accurate* (Whisper large-v3-turbo, one model for
-  English and Bangla) is clearly better but needs a fast CPU or the GPU.
-- **Bangla:** pick *Accurate*. Smaller Whisper models handle Bangla poorly.
+- **Accuracy setting:** *Balanced* (`small.en`) suits most PCs. *Accurate* (Whisper `large-v3-turbo`) is clearly
+  better, especially at punctuating long dictations, but needs a fast CPU or the GPU.
 - Whisper does not "learn your voice"; it's already trained on many accents. Speak in full phrases, not single words.
+
+### Why English only?
+Earlier versions also offered Bangla. In real-world testing, general Whisper models (from `small` up to
+`large-v3-turbo`) produced Bangla too inaccurate to be useful: misheard words, regional pronunciation spelled
+phonetically, and Bangla often mistaken for Hindi. Rather than ship a feature that doesn't work, LocalVoice now
+focuses on doing English well. Models left on disk by older versions show up under **Downloads** as
+*Old model (no longer used)* so you can delete them.
 
 ## Security & privacy design
 

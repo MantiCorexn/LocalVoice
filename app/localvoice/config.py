@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 APP_NAME = "LocalVoice"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.4.0"
 
 log = logging.getLogger(__name__)
 
@@ -32,13 +32,12 @@ _MODIFIER_VKS = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA
 # Keys that must never be the main hotkey (would break normal typing or the system).
 _FORBIDDEN_VKS = _MODIFIER_VKS | {0x1B}  # 0x1B = Esc, reserved for "cancel"
 
-# quality -> (english-only model, multilingual model, download size, label)
-MODELS: dict[str, tuple[str, str, str, str]] = {
-    "fast": ("base.en", "base", "~145 MB", "Fast"),
-    "balanced": ("small.en", "small", "~480 MB", "Balanced"),
-    # Full Whisper (turbo) for both languages: the compressed English-only distil model
-    # punctuated long dictations poorly, so it is no longer the default.
-    "accurate": ("large-v3-turbo", "large-v3-turbo", "~1.5 GB", "Accurate"),
+# quality -> (model, download size, label). English only: general Whisper models
+# handled Bangla too poorly to be useful, so LocalVoice focuses on English.
+MODELS: dict[str, tuple[str, str, str]] = {
+    "fast": ("base.en", "~145 MB", "Fast"),
+    "balanced": ("small.en", "~480 MB", "Balanced"),
+    "accurate": ("large-v3-turbo", "~1.5 GB", "Accurate"),
 }
 
 # Where each model is published (same repos faster-whisper itself uses).
@@ -50,7 +49,9 @@ MODEL_REPOS: dict[str, str] = {
     "distil-large-v3.5": "distil-whisper/distil-large-v3.5-ct2",
     "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
 }
-ENGLISH_ONLY = {"base.en", "small.en", "distil-large-v3.5"}
+# Models earlier versions could download. Not offered any more; listed only so
+# leftovers on disk are shown and can be deleted (or used until a download ends).
+RETIRED = {"distil-large-v3.5", "small", "base"}
 
 # NVIDIA cuBLAS for CUDA 12: the only GPU library CTranslate2 needs. Pinned to an
 # exact file on PyPI and verified by SHA-256 before anything is extracted from it.
@@ -64,7 +65,6 @@ GPU_RUNTIME = {
     "installed_size": 771191808,
     "version": "12.9.2.10",
 }
-LANGUAGES: dict[str, str] = {"en": "English", "bn": "Bangla", "auto": "Auto-detect"}
 
 MAX_VOCAB_CHARS = 600
 MAX_LABEL_CHARS = 40
@@ -111,9 +111,8 @@ def is_valid_storage_dir(value: str) -> bool:
     )
 
 
-def model_name(quality: str, language: str) -> str:
-    english, multi, _, _ = MODELS[quality]
-    return english if language == "en" else multi
+def model_name(quality: str) -> str:
+    return MODELS[quality][0]
 
 
 def hotkey_label(vk: int, mods: int, key_name: str) -> str:
@@ -149,7 +148,6 @@ class Settings:
     hotkey_vk: int = VK_SPACE
     hotkey_mods: int = MOD_CONTROL | MOD_ALT
     hotkey_label: str = "Ctrl + Alt + Space"
-    language: str = "en"
     quality: str = "balanced"
     microphone: str = ""  # empty = Windows default input device
     vocabulary: str = ""
@@ -159,6 +157,7 @@ class Settings:
     autostart: bool = False
     first_run: bool = True
     device: str = "cpu"  # "cpu" or "gpu" (NVIDIA)
+    theme: str = "dark"  # "dark" or "light"
     storage_dir: str = ""  # empty = %LOCALAPPDATA%\\LocalVoice
     extra: dict = field(default_factory=dict, repr=False)  # never persisted
 
@@ -184,8 +183,6 @@ class Settings:
                 and is_valid_hotkey(vk, mods) and _LABEL_OK.match(label)):
             s.hotkey_vk, s.hotkey_mods, s.hotkey_label = vk, mods, label
 
-        lang = take("language", str)
-        s.language = lang if lang in LANGUAGES else s.language
         quality = take("quality", str)
         s.quality = quality if quality in MODELS else s.quality
 
@@ -193,6 +190,8 @@ class Settings:
         s.microphone = mic if len(mic) <= MAX_DEVICE_CHARS and mic.isprintable() else ""
         s.vocabulary = clean_vocabulary(take("vocabulary", str))
 
+        theme_name = take("theme", str)
+        s.theme = theme_name if theme_name in ("dark", "light") else s.theme
         device = take("device", str)
         s.device = device if device in DEVICES else s.device
         storage = take("storage_dir", str)

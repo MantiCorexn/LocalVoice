@@ -63,7 +63,7 @@ class Engine:
                                      cpu_threads=self._threads())
             try:  # warm-up so the first real dictation isn't slow
                 warm = (np.random.default_rng(0).standard_normal(8000) * 0.01).astype(np.float32)
-                segs, _ = model.transcribe(warm, language="en" if name in config.ENGLISH_ONLY else None,
+                segs, _ = model.transcribe(warm, language="en",
                                            beam_size=1, without_timestamps=True)
                 for _ in segs:
                     pass
@@ -84,10 +84,7 @@ class Engine:
             if model is None:
                 raise RuntimeError("No speech model loaded")
             name = self.loaded[0]
-            language = settings.language
-            if name in config.ENGLISH_ONLY:
-                language = "en"  # an English-only model can't do anything else
-            prompt = textproc.build_prompt(settings.vocabulary, language)
+            prompt = textproc.build_prompt(settings.vocabulary)
 
             # Split at natural pauses into pieces Whisper can handle in ONE window.
             # Each piece gets the punctuation prompt, and no word is cut at a
@@ -96,34 +93,50 @@ class Engine:
                 threshold=0.4, min_silence_duration_ms=400, speech_pad_ms=0,
                 max_speech_duration_s=CHUNK_SECONDS - 1))
             chunks = plan_chunks(speech, len(audio))
-            texts, detected, stats = [], language, []
+            texts, stats = [], []
             for start, stop in chunks:
                 # Lead-in = custom words + punctuation style + the end of the previous
-                # piece, so each piece continues the same sentence style.
-                piece_prompt = " ".join(p for p in (prompt, textproc.tail_words(" ".join(texts), 30)) if p) or None
-                segments, info = model.transcribe(
+                # piece, so each piece continues in the same sentence style.
+                context = textproc.tail_words(texts[-1], 30) if texts else ""
+                piece_prompt = " ".join(p for p in (prompt, context) if p)
+                segments, _info = model.transcribe(
                     audio[start:stop],
-                    language=None if language == "auto" else language,
+                    language="en",
                     beam_size=1 if settings.quality == "fast" else 5,
                     initial_prompt=piece_prompt,
                     vad_filter=False,  # already speech-only pieces
                     condition_on_previous_text=True,  # within one piece (max 25 s): safe
                     without_timestamps=False,  # Whisper's standard mode: segments end at sentence breaks
                 )
-                piece = " ".join(seg.text.strip() for seg in segments).strip()
+                piece = join_segments(model, list(segments))
                 piece = textproc.strip_prompt_echo(piece, piece_prompt)
                 if piece:
                     texts.append(piece)
-                detected = info.language
                 stats.append(f"{(stop - start) / SAMPLE_RATE:.1f}s/{len(piece.split())}w/"
-                             f"{sum(piece.count(c) for c in '.,?!;:।')}p")
+                             f"{sum(piece.count(c) for c in '.,?!;:')}p")
             # Counts only, never the words themselves.
             log.info("Transcribed %d piece(s) with %s: %s", len(chunks), name, " ".join(stats))
         text = " ".join(texts)
         speech_seconds = sum(s["end"] - s["start"] for s in speech) / 16000
         if textproc.is_hallucination(text, speech_seconds):
             text = ""
-        return Result(text=text, speech_seconds=speech_seconds, language=detected)
+        return Result(text=text, speech_seconds=speech_seconds, language="en")
+
+
+def join_segments(model, segments) -> str:
+    """Decode a piece's tokens all at once.
+
+    A character outside plain English (an accented name like "José", an emoji) can be
+    several tokens, and Whisper's segment boundaries can fall inside one; decoding
+    segments separately then yields "�". Decoding the whole piece together keeps it intact.
+    """
+    tok = getattr(model, "hf_tokenizer", None)
+    tokens = [t for seg in segments for t in (getattr(seg, "tokens", None) or [])]
+    if tok is not None and tokens:
+        eot = tok.token_to_id("<|endoftext|>")
+        if eot is not None:
+            return tok.decode([t for t in tokens if t < eot]).replace("\ufffd", "").strip()
+    return " ".join(seg.text.strip() for seg in segments).replace("\ufffd", "").strip()
 
 
 CHUNK_SECONDS = 25
@@ -158,15 +171,13 @@ def plan_chunks(speech: list[dict], total: int, max_s: float = CHUNK_SECONDS,
 
 
 def pick_model(settings: config.Settings, installed: set[str]) -> tuple[str | None, str]:
-    """Best installed model for the current settings, plus a note if it's a stand-in."""
-    wanted = config.model_name(settings.quality, settings.language)
+    """Best installed model for the chosen accuracy, plus a note if it's a stand-in."""
+    wanted = config.model_name(settings.quality)
     if wanted in installed:
         return wanted, ""
-    order_en = ["small.en", "large-v3-turbo", "distil-large-v3.5", "base.en", "small", "base"]
-    order_multi = ["large-v3-turbo", "small", "base"]
-    order = order_en if settings.language == "en" else order_multi
-    for name in order:
+    for name in ["small.en", "large-v3-turbo", "base.en", "distil-large-v3.5", "small", "base"]:
         if name in installed:
-            label = config.MODELS[settings.quality][3]
+            label = config.MODELS[settings.quality][2]
             return name, f"Using {name} until the {label} model is downloaded"
     return None, "No speech model downloaded yet"
+

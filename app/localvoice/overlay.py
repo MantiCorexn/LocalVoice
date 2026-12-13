@@ -14,14 +14,7 @@ from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-BG = QColor(18, 20, 26, 240)
-BORDER = QColor(255, 255, 255, 28)
-TEXT = QColor("#F2F4F8")
-MUTED = QColor("#9AA3B2")
-RED = QColor("#FF4D5E")
-GREEN = QColor("#3DDC97")
-AMBER = QColor("#FFB547")
-BLUE = QColor("#7C93FF")
+from . import theme
 
 W, H = 340, 58
 
@@ -56,6 +49,17 @@ class Overlay(QWidget):
         self._title_font.setWeight(QFont.DemiBold)
         self._hint_font = QFont("Segoe UI Variable Text", 8)
         self._time_font = QFont("Cascadia Mono", 9)
+        self.set_theme("dark")
+
+    def set_theme(self, name: str):
+        p = theme.palette(name)
+        self.c = {
+            "bg": QColor(*theme.rgba(p["pill_bg"])), "border": QColor(*theme.rgba(p["pill_border"])),
+            "text": QColor(p["pill_text"]), "muted": QColor(p["pill_muted"]), "glyph": QColor(p["pill_glyph"]),
+            "red": QColor(p["pill_red"]), "green": QColor(p["pill_green"]),
+            "amber": QColor(p["pill_amber"]), "blue": QColor(p["pill_blue"]),
+        }
+        self.update()
 
     # ---------- public API ----------
     def listening(self, hint: str, title: str = "Listening", restart: bool = True):
@@ -131,36 +135,36 @@ class Overlay(QWidget):
         rect = QRectF(1, 1, W - 2, H - 2)
         path = QPainterPath()
         path.addRoundedRect(rect, H / 2 - 1, H / 2 - 1)
-        p.fillPath(path, BG)
-        p.setPen(QPen(BORDER, 1))
+        p.fillPath(path, self.c["bg"])
+        p.setPen(QPen(self.c["border"], 1))
         p.drawPath(path)
 
         t = time.monotonic()
         cx, cy = 30, H / 2
         if self._mode == "listening":
             pulse = 0.5 + 0.5 * math.sin(t * 5)
-            halo = QColor(RED)
+            halo = QColor(self.c["red"])
             halo.setAlpha(int(50 + 60 * pulse))
             p.setPen(Qt.NoPen)
             p.setBrush(halo)
             p.drawEllipse(QRectF(cx - 11, cy - 11, 22, 22))
-            p.setBrush(RED)
+            p.setBrush(self.c["red"])
             p.drawEllipse(QRectF(cx - 6, cy - 6, 12, 12))
         elif self._mode == "busy":
-            p.setPen(QPen(BLUE, 2.6, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(self.c["blue"], 2.6, Qt.SolidLine, Qt.RoundCap))
             p.setBrush(Qt.NoBrush)
             start = int(-(t * 360 * 1.4) % 360 * 16)
             p.drawArc(QRectF(cx - 9, cy - 9, 18, 18), start, 100 * 16)
-            faint = QColor(BLUE)
+            faint = QColor(self.c["blue"])
             faint.setAlpha(50)
             p.setPen(QPen(faint, 2.6))
             p.drawEllipse(QRectF(cx - 9, cy - 9, 18, 18))
         else:
-            color = {"success": GREEN, "error": RED}.get(self._mode, AMBER)
+            color = {"success": self.c["green"], "error": self.c["red"]}.get(self._mode, self.c["amber"])
             p.setPen(Qt.NoPen)
             p.setBrush(color)
             p.drawEllipse(QRectF(cx - 10, cy - 10, 20, 20))
-            p.setPen(QPen(QColor(18, 20, 26), 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setPen(QPen(self.c["glyph"], 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             if self._mode == "success":
                 p.drawPolyline([QPointF(cx - 5, cy), QPointF(cx - 1.5, cy + 3.5), QPointF(cx + 5, cy - 4)])
             else:
@@ -170,13 +174,13 @@ class Overlay(QWidget):
         # text
         right_reserved = 118 if self._mode == "listening" else 18
         text_w = W - 54 - right_reserved
-        p.setPen(TEXT)
+        p.setPen(self.c["text"])
         p.setFont(self._title_font)
         title_rect = QRectF(52, 10 if self._hint else 0, text_w, 20 if self._hint else H)
         p.drawText(title_rect, Qt.AlignVCenter | Qt.AlignLeft,
                    p.fontMetrics().elidedText(self._title, Qt.ElideRight, int(text_w)))
         if self._hint:
-            p.setPen(MUTED)
+            p.setPen(self.c["muted"])
             p.setFont(self._hint_font)
             p.drawText(QRectF(52, 30, text_w, 16), Qt.AlignVCenter | Qt.AlignLeft,
                        p.fontMetrics().elidedText(self._hint, Qt.ElideRight, int(text_w)))
@@ -188,12 +192,12 @@ class Overlay(QWidget):
             p.setPen(Qt.NoPen)
             for i, lv in enumerate(bars):
                 h = 4 + min(1.0, lv) * 26
-                c = QColor(TEXT)
+                c = QColor(self.c["text"])
                 c.setAlpha(110 + int(145 * min(1.0, lv * 1.4)))
                 p.setBrush(c)
                 p.drawRoundedRect(QRectF(x0 + i * (bw + gap), cy - h / 2, bw, h), 1.5, 1.5)
             secs = int(t - self._started)
-            p.setPen(MUTED)
+            p.setPen(self.c["muted"])
             p.setFont(self._time_font)
             p.drawText(QRectF(W - 34 - 8, 0, 34, H), Qt.AlignVCenter | Qt.AlignRight,
                        f"{secs // 60}:{secs % 60:02d}")

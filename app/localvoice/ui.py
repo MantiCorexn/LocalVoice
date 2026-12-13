@@ -11,65 +11,10 @@ from PySide6.QtWidgets import (
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from . import audio, config
+from . import audio, config, theme
 from .downloads import human
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
-
-STYLE = """
-QWidget#root { background: #0E1014; }
-QWidget { color: #E9ECF2; font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; font-size: 10pt; }
-QScrollArea { border: none; background: transparent; }
-QScrollArea > QWidget > QWidget { background: transparent; }
-QFrame#card { background: #161920; border: 1px solid #232833; border-radius: 14px; }
-QLabel#title { font-size: 17pt; font-weight: 600; }
-QLabel#subtitle, QLabel#muted { color: #8A93A3; }
-QLabel#section { font-size: 11pt; font-weight: 600; }
-QLabel#fieldlabel { color: #C5CBD6; }
-QLabel#error { color: #FF7A85; }
-QLabel#welcome { background: #1B2240; border: 1px solid #2D3A73; border-radius: 12px; padding: 12px 14px; color: #DDE3FF; }
-QComboBox, QPlainTextEdit {
-    background: #0F1217; border: 1px solid #2A303C; border-radius: 9px; padding: 7px 10px;
-    selection-background-color: #3A4BB0;
-}
-QComboBox:hover, QPlainTextEdit:hover { border-color: #3A4253; }
-QComboBox:focus, QPlainTextEdit:focus { border-color: #7C93FF; }
-QComboBox::drop-down { border: none; width: 26px; }
-QComboBox::down-arrow { image: url("@CHEVRON@"); width: 12px; height: 8px; margin-right: 10px; }
-QComboBox QAbstractItemView { background: #161920; border: 1px solid #2A303C; outline: none;
-    selection-background-color: #26304F; padding: 4px; }
-QPushButton { background: #222734; border: 1px solid #2E3544; border-radius: 9px; padding: 7px 14px; }
-QPushButton:hover { background: #2A3040; }
-QPushButton:pressed { background: #1E2330; }
-QPushButton#hotkey { background: #0F1217; border: 1px solid #2A303C; font-family: "Cascadia Mono", "Consolas", monospace;
-    font-size: 11pt; padding: 10px 14px; text-align: left; }
-QPushButton#hotkey:hover { border-color: #3A4253; }
-QPushButton#hotkey[capturing="true"] { border: 1px solid #7C93FF; background: #141A2E; color: #AFC0FF; }
-QPushButton#seg { background: transparent; border: none; border-radius: 8px; padding: 8px 6px; color: #A9B1BF; }
-QPushButton#seg:hover { color: #E9ECF2; }
-QPushButton#seg:checked { background: #2B3350; color: #FFFFFF; font-weight: 600; }
-QFrame#segwrap { background: #0F1217; border: 1px solid #2A303C; border-radius: 10px; }
-QProgressBar { background: #0F1217; border: 1px solid #2A303C; border-radius: 5px; max-height: 10px; }
-QProgressBar::chunk { background: #3DDC97; border-radius: 4px; }
-QProgressBar#dl { max-height: 6px; border-radius: 3px; border: none; background: #232833; }
-QProgressBar#dl::chunk { background: #7C93FF; border-radius: 3px; }
-QProgressBar#dl[paused="true"]::chunk { background: #5D6575; }
-QFrame#row { background: #12151B; border: 1px solid #20242E; border-radius: 10px; }
-QLabel#rowtitle { font-weight: 600; }
-QLabel#mono { color: #8A93A3; font-family: "Cascadia Mono", "Consolas", monospace; font-size: 9pt; }
-QLabel#ok { color: #3DDC97; }
-QLabel#warn { color: #FFB547; }
-QPushButton#small { padding: 5px 12px; font-size: 9pt; }
-QPushButton#primary { background: #3A4BB0; border: 1px solid #4A5CC8; color: white; }
-QPushButton#primary:hover { background: #4558C4; }
-QPushButton#danger:hover { background: #3A1E24; border-color: #6B2B36; color: #FF9AA3; }
-QPushButton:disabled { color: #5D6575; background: #1A1E26; border-color: #232833; }
-QFrame#row QPushButton { padding: 5px 12px; font-size: 9pt; }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 4px; }
-QScrollBar::handle:vertical { background: #2A303C; border-radius: 4px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-"""
-
 
 class Switch(QAbstractButton):
     """An iOS/Windows-11 style toggle."""
@@ -80,6 +25,7 @@ class Switch(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(42, 24)
         self._pos = 0.0
+        self._off, self._on = QColor("#2A303C"), QColor("#7C93FF")
         self._anim = QPropertyAnimation(self, b"knob", self)
         self._anim.setDuration(120)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -105,13 +51,17 @@ class Switch(QAbstractButton):
         self._pos = 1.0 if on else 0.0
         self.update()
 
+    def set_colors(self, off: str, on: str):
+        self._off, self._on = QColor(off), QColor(on)
+        self.update()
+
     def sizeHint(self):
         return QSize(42, 24)
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        off, on = QColor("#2A303C"), QColor("#7C93FF")
+        off, on = self._off, self._on
         track = QColor(
             int(off.red() + (on.red() - off.red()) * self._pos),
             int(off.green() + (on.green() - off.green()) * self._pos),
@@ -254,16 +204,10 @@ def _fmt_eta(seconds):
 
 
 def model_title(name: str) -> tuple[str, str]:
-    if name == "distil-large-v3.5":
-        return "Old Accurate · English (no longer used)", "~1.5 GB"
-    for _q, (en, multi, size, label) in config.MODELS.items():
-        if name == en == multi:
-            return f"{label} · English + Bangla", size
-        if name == en:
-            return f"{label} · English", size
-        if name == multi:
-            return f"{label} · Multilingual (Bangla)", size
-    return name, ""
+    for _q, (model, size, label) in config.MODELS.items():
+        if name == model:
+            return label, size
+    return "Old model (no longer used)", ""
 
 
 class DownloadRow(QFrame):
@@ -421,7 +365,7 @@ class SettingsWindow(QWidget):
         self.setObjectName("root")
         self.setWindowTitle(config.APP_NAME)
         self.setWindowIcon(icon)
-        self.setStyleSheet(STYLE.replace("@CHEVRON@", (ASSETS / "chevron.png").as_posix()))
+        self._status = ("loading", "Starting…")
         self.resize(580, 860)
         self.setMinimumSize(500, 540)
 
@@ -487,20 +431,10 @@ class SettingsWindow(QWidget):
 
         # ---- recognition ----
         card, c = _card("Speech recognition")
-        lab = QLabel("Language")
-        lab.setObjectName("fieldlabel")
-        c.addWidget(lab)
-        self.language = QComboBox()
-        for code, name in config.LANGUAGES.items():
-            self.language.addItem(name, code)
-        self.language.setCurrentIndex(list(config.LANGUAGES).index(settings.language))
-        self.language.currentIndexChanged.connect(self._on_language)
-        c.addWidget(self.language)
-
         lab = QLabel("Accuracy")
         lab.setObjectName("fieldlabel")
         c.addWidget(lab)
-        self.quality = Segmented([(k, v[3]) for k, v in config.MODELS.items()], settings.quality)
+        self.quality = Segmented([(k, v[2]) for k, v in config.MODELS.items()], settings.quality)
         self.quality.chosen.connect(self._on_quality)
         c.addWidget(self.quality)
         hint_row = QHBoxLayout()
@@ -593,7 +527,7 @@ class SettingsWindow(QWidget):
         self.move_bar.setRange(0, 1000)
         self.move_bar.hide()
         c.addWidget(self.move_bar)
-        for name in ("small.en", "large-v3-turbo", "base.en", "small", "base", "distil-large-v3.5"):
+        for name in ("small.en", "large-v3-turbo", "base.en", "distil-large-v3.5", "small", "base"):
             title_text, approx = model_title(name)
             row = DownloadRow(f"model:{name}", title_text, name, approx)
             row.action.connect(self.download_action)
@@ -642,7 +576,17 @@ class SettingsWindow(QWidget):
         c.addLayout(_toggle_row("Add a space after each dictation", "So back-to-back dictations don't run together.", self.sw_space))
         c.addLayout(_toggle_row("Sound cues", "A soft click when listening starts and stops.", self.sw_sounds))
         c.addLayout(_toggle_row("Start with Windows", "Runs quietly in the system tray.", self.sw_autostart))
+        trow = QHBoxLayout()
+        tlab = QLabel("Theme")
+        tlab.setObjectName("fieldlabel")
+        trow.addWidget(tlab, 1)
+        self.theme_picker = Segmented([("light", "Light"), ("dark", "Dark")], settings.theme)
+        self.theme_picker.setFixedWidth(200)
+        self.theme_picker.chosen.connect(self._on_theme)
+        trow.addWidget(self.theme_picker)
+        c.addLayout(trow)
         lay.addWidget(card)
+        self._switches = [self.sw_fillers, self.sw_space, self.sw_sounds, self.sw_autostart]
 
         # ---- privacy ----
         card, c = _card("Privacy")
@@ -670,14 +614,31 @@ class SettingsWindow(QWidget):
         self.installed: set[str] = set()
         self.wanted_job = None
         self.set_storage(str(config.storage_root(settings)), None)
+        self.apply_theme()
         self._update_quality_hint()
         self._update_welcome()
 
+    # ---------- theme ----------
+    def apply_theme(self):
+        name = self.s.theme
+        p = theme.palette(name)
+        self.setStyleSheet(theme.window_style(name, (ASSETS / "chevron.png").as_posix()))
+        for sw in getattr(self, "_switches", []):
+            sw.set_colors(p["switch_off"], p["accent"])
+        if hasattr(self, "theme_picker"):
+            self.theme_picker.set_current(name)
+        self.set_status(*self._status)
+        if hasattr(self, "installed"):  # not yet during start-up
+            self._update_quality_hint()
+
+    def _on_theme(self, name):
+        self._set("theme", name)
+        self.apply_theme()
+
     # ---------- external updates ----------
     def set_status(self, kind: str, text: str):
-        colors = {"ready": ("#3DDC97", "#12291F"), "error": ("#FF7A85", "#2E1519"),
-                  "paused": ("#8A93A3", "#1C2029")}
-        fg, bg = colors.get(kind, ("#FFB547", "#2D2412"))
+        self._status = (kind, text)
+        fg, bg = theme.chip(self.s.theme, kind)
         short = text if len(text) <= 34 else text[:32] + "…"
         self.status.setText(f"●  {short}")
         self.status.setStyleSheet(f"color:{fg}; background:{bg}; border-radius:11px; padding:4px 10px; font-weight:600;")
@@ -707,12 +668,12 @@ class SettingsWindow(QWidget):
         if row:
             in_use = job.key == f"model:{active_model}"
             row.update_job(job, in_use)
-            if job.key == "model:distil-large-v3.5":
-                row.setVisible(job.state != "missing")  # retired model: only shown so it can be deleted
+            if job.key.split(":", 1)[-1] in config.RETIRED:
+                row.setVisible(job.state != "missing")  # old model: only shown so it can be deleted
         if job.key.startswith("model:"):
             name = job.key.split(":", 1)[1]
             (self.installed.add if job.state == "done" else self.installed.discard)(name)
-            if name == config.model_name(self.s.quality, self.s.language):
+            if name == config.model_name(self.s.quality):
                 self.wanted_job = job
                 self._update_quality_hint()
         if job.key == "gpu":
@@ -751,10 +712,6 @@ class SettingsWindow(QWidget):
         self._update_welcome()
         self.changed.emit(self.s, {"hotkey"})
 
-    def _on_language(self, _):
-        self._set("language", self.language.currentData())
-        self._update_quality_hint()
-
     def _on_quality(self, key):
         self._set("quality", key)
         self._update_quality_hint()
@@ -770,7 +727,7 @@ class SettingsWindow(QWidget):
         self._set("microphone", self.mic.currentData() or "")
 
     def _download_wanted(self):
-        name = config.model_name(self.s.quality, self.s.language)
+        name = config.model_name(self.s.quality)
         self.download_action.emit(f"model:{name}", "start")
 
     def _choose_folder(self):
@@ -794,32 +751,31 @@ class SettingsWindow(QWidget):
         self.gpu_row.setVisible(bool(info))
 
     def _update_quality_hint(self):
-        name = config.model_name(self.s.quality, self.s.language)
-        _, _, size, label = config.MODELS[self.s.quality]
+        p = theme.palette(self.s.theme)
+        name = config.model_name(self.s.quality)
+        _, size, label = config.MODELS[self.s.quality]
         notes = {
             "fast": "Quickest; fine for short notes on slower PCs.",
             "balanced": "Best default for most PCs.",
             "accurate": "Noticeably more accurate. Best on the GPU.",
         }[self.s.quality]
         extra = ""
-        if self.s.language == "bn" and self.s.quality != "accurate":
-            extra = "<br><span style='color:#FFB547'>For Bangla, choose Accurate. Smaller models handle it poorly.</span>"
         job = self.wanted_job if (self.wanted_job and self.wanted_job.key == f"model:{name}") else None
         state = job.state if job else ("done" if name in self.installed else "missing")
         if state == "done":
-            status = "<span style='color:#3DDC97'>✓ downloaded</span>"
+            status = f"<span style='color:{p['ok']}'>✓ downloaded</span>"
             self.model_btn.hide()
         elif state in ("running", "queued", "verifying"):
             pct = int(job.done * 100 / job.total) if job and job.total else 0
-            status = f"<span style='color:#FFB547'>downloading… {pct}%</span>"
+            status = f"<span style='color:{p['warn']}'>downloading… {pct}%</span>"
             self.model_btn.hide()
         else:
-            status = "<span style='color:#FFB547'>not downloaded</span>"
+            status = f"<span style='color:{p['warn']}'>not downloaded</span>"
             self.model_btn.setText("Resume download" if state == "paused" else f"Download ({size})")
             self.model_btn.show()
         note = getattr(self, "_model_note", "")
         if note and state != "done":
-            extra += f"<br><span style='color:#8A93A3'>{note}.</span>"
+            extra += f"<br><span style='color:{p['muted']}'>{note}.</span>"
         self.quality_hint.setText(f"Model <b>{name}</b> · {status} · {notes}{extra}")
 
     def _update_welcome(self):

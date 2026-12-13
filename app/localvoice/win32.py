@@ -60,7 +60,7 @@ _EXTRA = 0x4C56  # tags LocalVoice's own synthetic input ("LV")
 
 
 def build_unicode_inputs(text: str) -> list[INPUT]:
-    """KEYDOWN/KEYUP pairs for every UTF-16 code unit (handles emoji/Bangla)."""
+    """KEYDOWN/KEYUP pairs for every UTF-16 code unit (handles accents and emoji)."""
     events = []
     for ch in text:
         if ch in "\r\n\t":

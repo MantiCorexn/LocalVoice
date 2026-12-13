@@ -71,22 +71,13 @@ def is_hallucination(text: str, speech_seconds: float) -> bool:
 # Whisper copies the punctuation style of its prompt (OpenAI documents this), so a
 # short, well-punctuated lead-in gives sentences, commas and full stops instead of
 # one long run-on line.
-STYLE_PROMPTS = {
-    "en": "Hello. Thanks for the update, it looks good. Can we talk tomorrow? Sure, that works.",
-    "bn": "হ্যালো। আপডেটের জন্য ধন্যবাদ, দেখতে ভালো লাগছে। কাল কি কথা বলা যাবে? ঠিক আছে।",
-}
+STYLE_PROMPT = "Hello. Thanks for the update, it looks good. Can we talk tomorrow? Sure, that works."
 
 
-def build_prompt(vocabulary: str, language: str) -> str | None:
+def build_prompt(vocabulary: str) -> str:
     """Custom words first (spelling), then the punctuation-style sentences."""
-    parts = []
     vocab = vocabulary.strip().rstrip(".,;")
-    if vocab:
-        parts.append(vocab + ".")
-    style = STYLE_PROMPTS.get(language)
-    if style:
-        parts.append(style)
-    return " ".join(parts) or None
+    return f"{vocab}. {STYLE_PROMPT}" if vocab else STYLE_PROMPT
 
 
 def strip_prompt_echo(text: str, prompt: str | None) -> str:
@@ -99,11 +90,11 @@ def strip_prompt_echo(text: str, prompt: str | None) -> str:
         return text
     def norm(x):
         return re.sub(r"[^\w]+", " ", x.lower()).strip()
-    pieces = {norm(p) for p in re.split(r"(?<=[.?!।])\s+", prompt) if norm(p)}
-    said = [norm(p) for p in re.split(r"(?<=[.?!।])\s+", text) if norm(p)]
+    pieces = {norm(p) for p in re.split(r"(?<=[.?!])\s+", prompt) if norm(p)}
+    said = [norm(p) for p in re.split(r"(?<=[.?!])\s+", text) if norm(p)]
     if said and all(p in pieces for p in said):
         vocab_only = len(said) == 1 and said[0] == next(iter(
-            [norm(p) for p in re.split(r"(?<=[.?!।])\s+", prompt)][:1]), "")
+            [norm(p) for p in re.split(r"(?<=[.?!])\s+", prompt)][:1]), "")
         if len(said) >= 2 or vocab_only or len(said[0].split()) >= 4:
             return ""
     return text
@@ -116,6 +107,7 @@ def tail_words(text: str, n: int) -> str:
 
 def finalize(text: str, *, fillers: bool, trailing_space: bool) -> str:
     text = text.replace("\r", " ").replace("\n", " ")  # never press Enter in the user's app
+    text = text.replace("\ufffd", "")  # never type the "broken character" symbol
     text = re.sub(r"\s+", " ", text).strip()
     if fillers:
         text = remove_fillers(text)

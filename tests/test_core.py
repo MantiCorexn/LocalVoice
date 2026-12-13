@@ -22,7 +22,7 @@ def test_defaults_roundtrip(tmp_path):
 
 
 @pytest.mark.parametrize("payload", [
-    {"quality": "../../evil"}, {"language": "xx"}, {"hotkey_vk": 0x1B, "hotkey_mods": 2},
+    {"quality": "../../evil"}, {"language": "bn"}, {"hotkey_vk": 0x1B, "hotkey_mods": 2},
     {"hotkey_vk": 0x41, "hotkey_mods": 0}, {"hotkey_vk": 0x41, "hotkey_mods": 4},  # Shift alone
     {"hotkey_vk": True, "hotkey_mods": 2}, {"remove_fillers": "yes"}, {"hotkey_mods": 0x41 | 0x100},
     {"microphone": "a\x00b"}, {"hotkey_label": "<script>" * 20},
@@ -32,7 +32,7 @@ def test_tampered_values_fall_back(tmp_path, payload):
     path.write_text(json.dumps(payload))
     s = config.SettingsStore(path).load()
     d = config.Settings()
-    assert s.quality == d.quality and s.language == d.language
+    assert s.quality == d.quality and not hasattr(s, "language")
     assert (s.hotkey_vk, s.hotkey_mods, s.hotkey_label) == (d.hotkey_vk, d.hotkey_mods, d.hotkey_label)
     assert isinstance(s.remove_fillers, bool) and "\x00" not in s.microphone
 
@@ -52,8 +52,8 @@ def test_vocab_is_cleaned_and_capped():
 def test_model_names_exist_in_faster_whisper():
     from faster_whisper.utils import _MODELS
     for q in config.MODELS:
-        for lang in config.LANGUAGES:
-            assert config.model_name(q, lang) in _MODELS
+        assert config.model_name(q) in _MODELS
+        assert config.model_name(q) == "large-v3-turbo" or config.model_name(q).endswith(".en")
 
 
 # ---------------- text post-processing ----------------
@@ -121,14 +121,13 @@ def test_unicode_inputs_handle_bangla_and_emoji_and_strip_enter():
 
 # ---------------- punctuation prompt ----------------
 def test_build_prompt_has_punctuated_style_and_vocab_first():
-    p = textproc.build_prompt("AIUB, NestJS", "en")
+    p = textproc.build_prompt("AIUB, NestJS")
     assert p.startswith("AIUB, NestJS.") and "?" in p and p.count(".") >= 3
-    assert textproc.build_prompt("", "auto") is None
-    assert "।" in textproc.build_prompt("", "bn")
+    assert textproc.build_prompt("") == textproc.STYLE_PROMPT
 
 
 def test_prompt_echo_is_removed_but_real_text_kept():
-    prompt = textproc.build_prompt("AIUB, NestJS", "en")
+    prompt = textproc.build_prompt("AIUB, NestJS")
     assert textproc.strip_prompt_echo("Thanks for the update, it looks good.", prompt) == ""
     assert textproc.strip_prompt_echo("AIUB, NestJS.", prompt) == ""
     assert textproc.strip_prompt_echo("I study at AIUB and use NestJS.", prompt) == "I study at AIUB and use NestJS."
@@ -206,12 +205,89 @@ def test_transcribe_gives_every_piece_the_punctuation_prompt(monkeypatch):
     assert all(kw["without_timestamps"] is False for _, kw in calls)
 
 
-def test_accurate_uses_full_whisper_for_both_languages_and_distil_is_only_a_stand_in():
+def test_accurate_is_full_whisper_and_old_models_are_only_stand_ins():
     s = config.Settings()
-    s.quality, s.language = "accurate", "en"
-    assert config.model_name("accurate", "en") == "large-v3-turbo"
+    s.quality = "accurate"
+    assert config.model_name("accurate") == "large-v3-turbo"
     assert engine.pick_model(s, {"large-v3-turbo", "distil-large-v3.5"})[0] == "large-v3-turbo"
     name, note = engine.pick_model(s, {"distil-large-v3.5"})
     assert name == "distil-large-v3.5" and "until" in note
-    s.language = "bn"
-    assert engine.pick_model(s, {"large-v3-turbo"})[0] == "large-v3-turbo"
+    assert engine.pick_model(s, set())[0] is None
+    assert config.RETIRED == {"distil-large-v3.5", "small", "base"}
+
+# ---------------- multi-token characters split across Whisper segments ----------------
+def test_characters_split_across_segments_decode_cleanly():
+    word = "আমি ভালো আছি।"
+    raw = list(word.encode("utf-8"))  # fake tokenizer: one token per byte
+
+    class Tok:
+        def token_to_id(self, s):
+            return 50257
+
+        def decode(self, ids):
+            return bytes(ids).decode("utf-8", errors="replace")
+
+    class Seg:
+        def __init__(self, tokens):
+            self.tokens = tokens
+            self.text = Tok().decode([t for t in tokens if t < 256])
+
+    class Model:
+        hf_tokenizer = Tok()
+
+    cut = 4  # falls inside the 3-byte letter "আ"/"ম"
+    segs = [Seg(raw[:cut] + [50364]), Seg([50400] + raw[cut:])]  # with timestamp tokens
+    assert "�" in " ".join(s.text for s in segs)  # the old way: broken letters
+    assert engine.join_segments(Model(), segs) == word  # the new way: intact
+    assert "�" not in textproc.finalize("ভালো�", fillers=False, trailing_space=False)
+
+
+# ---------------- themes ----------------
+from localvoice import theme  # noqa: E402
+
+
+def _lum(hex_color):
+    def ch(v):
+        v = v / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+
+
+def contrast(a, b):
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def test_both_themes_define_every_colour():
+    assert set(theme.PALETTES["dark"]) == set(theme.PALETTES["light"])
+    for name in theme.THEMES:
+        css = theme.window_style(name, "/x/chevron.png")
+        assert "$" not in css and "#" in css
+        assert "$" not in theme.menu_style(name)
+
+
+@pytest.mark.parametrize("name", theme.THEMES)
+def test_theme_text_is_readable(name):
+    p = theme.PALETTES[name]
+    pairs = [("text", "bg"), ("text", "card"), ("muted", "card"), ("muted", "bg"), ("field", "card"),
+             ("ok", "card"), ("warn", "card"), ("error", "card"), ("muted", "row"),
+             ("welcome_text", "welcome_bg"), ("seg_checked_text", "seg_checked"), ("capture_text", "capture_bg"),
+             ("seg_text", "input")]
+    for fg, bg in pairs:
+        assert contrast(p[fg], p[bg]) >= 4.5, (name, fg, bg, round(contrast(p[fg], p[bg]), 2))
+    assert contrast("#FFFFFF", p["primary"]) >= 4.5, (name, "primary button")
+    for kind in ("ready", "error", "paused", "busy"):
+        fg, bg = theme.chip(name, kind)
+        assert contrast(fg, bg) >= 4.5, (name, "chip", kind)
+    pill_bg = "#%02X%02X%02X" % theme.rgba(p["pill_bg"])[:3]
+    assert contrast(p["pill_text"], pill_bg) >= 4.5 and contrast(p["pill_muted"], pill_bg) >= 4.5
+
+
+def test_theme_setting_is_validated(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"theme": "light"}))
+    assert config.SettingsStore(path).load().theme == "light"
+    path.write_text(json.dumps({"theme": "neon"}))
+    assert config.SettingsStore(path).load().theme == "dark"
