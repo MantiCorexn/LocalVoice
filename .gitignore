@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+venv/
+.venv/
+*.log
+# Never commit downloaded models or NVIDIA libraries
+models/
+gpu/
+*.dll
+*.whl

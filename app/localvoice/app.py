@@ -80,7 +80,8 @@ class Controller(QObject):
     sig_loaded = Signal()
     sig_move = Signal(str, int, int)  # phase, done, total
 
-    IDLE, RECORDING, HANDSFREE, TRANSCRIBING = range(4)
+    IDLE, RECORDING, HANDSFREE, TRANSCRIBING, FINISHING = range(5)
+    TAIL_MS = 300  # keep recording briefly after release: people let go on the last syllable
 
     def __init__(self, app: QApplication, show: bool = True):
         super().__init__()
@@ -527,7 +528,7 @@ class Controller(QObject):
             self._finish()
 
     def _on_cancel(self):
-        if self.state in (self.RECORDING, self.HANDSFREE):
+        if self.state in (self.RECORDING, self.HANDSFREE, self.FINISHING):
             self.recorder.cancel()
         elif self.state != self.TRANSCRIBING:
             return
@@ -564,7 +565,17 @@ class Controller(QObject):
             self._finish()
 
     def _finish(self):
+        if self.state not in (self.RECORDING, self.HANDSFREE):
+            return
+        self.state = self.FINISHING
         self._max_timer.stop()
+        self._finish_token = getattr(self, "_finish_token", 0) + 1
+        token = self._finish_token
+        QTimer.singleShot(self.TAIL_MS, lambda: self._finish_now(token))
+
+    def _finish_now(self, token=None):
+        if self.state != self.FINISHING or token != self._finish_token:
+            return  # cancelled during the tail
         samples = self.recorder.stop()
         self._sound("stop")
         self.tray.setIcon(self.icon)

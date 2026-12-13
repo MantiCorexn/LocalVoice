@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 APP_NAME = "LocalVoice"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 
 log = logging.getLogger(__name__)
 

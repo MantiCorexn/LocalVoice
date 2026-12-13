@@ -117,3 +117,23 @@ def test_unicode_inputs_handle_bangla_and_emoji_and_strip_enter():
     assert units[4:6] == [0xD83D, 0xDE00]  # emoji as a surrogate pair
     assert all(e.ki.dwFlags & win32.KEYEVENTF_UNICODE for e in evs)
     assert len(evs) == 12
+
+
+# ---------------- punctuation prompt ----------------
+def test_build_prompt_has_punctuated_style_and_vocab_first():
+    p = textproc.build_prompt("AIUB, NestJS", "en")
+    assert p.startswith("AIUB, NestJS.") and "?" in p and p.count(".") >= 3
+    assert textproc.build_prompt("", "auto") is None
+    assert "।" in textproc.build_prompt("", "bn")
+
+
+def test_prompt_echo_is_removed_but_real_text_kept():
+    prompt = textproc.build_prompt("AIUB, NestJS", "en")
+    assert textproc.strip_prompt_echo("Thanks for the update, it looks good.", prompt) == ""
+    assert textproc.strip_prompt_echo("AIUB, NestJS.", prompt) == ""
+    assert textproc.strip_prompt_echo("I study at AIUB and use NestJS.", prompt) == "I study at AIUB and use NestJS."
+    # Real dictation is never edited, even if it contains a prompt sentence.
+    assert textproc.strip_prompt_echo("Sure, that works. Send it today.", prompt) == "Sure, that works. Send it today."
+    assert textproc.strip_prompt_echo("Hello.", prompt) == "Hello."
+    assert textproc.strip_prompt_echo("Sure, that works.", prompt) == "Sure, that works."
+    assert textproc.strip_prompt_echo("Hello. Thanks for the update, it looks good.", prompt) == ""

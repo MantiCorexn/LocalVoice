@@ -114,7 +114,7 @@ if ($ans -notmatch '^[nN]') {
 New-Item -Path $UninstallKey -Force | Out-Null
 $props = @{
     DisplayName     = 'LocalVoice'
-    DisplayVersion  = '1.1.0'
+    DisplayVersion  = '1.1.1'
     Publisher       = 'LocalVoice'
     DisplayIcon     = $Icon
     InstallLocation = $Dest

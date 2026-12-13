@@ -85,22 +85,23 @@ class Engine:
             language = settings.language
             if name in config.ENGLISH_ONLY:
                 language = "en"  # an English-only model can't do anything else
+            prompt = textproc.build_prompt(settings.vocabulary, language)
             segments, info = model.transcribe(
                 audio,
                 language=None if language == "auto" else language,
                 beam_size=1 if settings.quality == "fast" else 5,
+                initial_prompt=prompt,
+                # Gentle speech detection: keep natural pauses (Whisper uses them to
+                # place full stops) and pad words so soft starts/ends aren't clipped.
                 vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 300},
+                vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 2000, "speech_pad_ms": 500},
                 condition_on_previous_text=False,
                 without_timestamps=True,
-                hotwords=settings.vocabulary or None,
             )
-            parts = []
-            for seg in segments:
-                if seg.no_speech_prob > 0.6 and seg.avg_logprob < -1.0:
-                    continue  # Whisper's own "this wasn't speech" signal
-                parts.append(seg.text.strip())
+            # Whisper already drops segments it judges to be silence (no_speech_threshold).
+            parts = [seg.text.strip() for seg in segments]
         text = " ".join(p for p in parts if p)
+        text = textproc.strip_prompt_echo(text, prompt)
         speech = float(getattr(info, "duration_after_vad", None) or info.duration)
         if textproc.is_hallucination(text, speech):
             text = ""

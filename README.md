@@ -1,5 +1,7 @@
 # LocalVoice
 
+![tests](https://github.com/MantiCorexn/LocalVoice/actions/workflows/tests.yml/badge.svg)
+
 Private push-to-talk dictation for Windows. Hold a shortcut, speak, and let go. Your words are typed into
 whatever app has the cursor. Speech recognition is OpenAI's Whisper model running **on your own CPU**.
 Nothing you say leaves the PC.
@@ -79,3 +81,20 @@ folders inside your chosen download folder, never the folder itself.
 - Logs (events and errors only, no transcripts): `%LOCALAPPDATA%\LocalVoice\app.log`
 - "Shortcut already used by another app": open LocalVoice, click the shortcut box, press a different combo (e.g. Ctrl + Alt + D).
 - Mic bar doesn't move in **Test**: Windows Settings › Privacy & security › Microphone › turn on *Let desktop apps access your microphone*.
+
+## Credits & licenses
+LocalVoice is MIT-licensed (see `LICENSE`). It builds on:
+- [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [CTranslate2](https://github.com/OpenNMT/CTranslate2) (MIT)
+- OpenAI Whisper models (MIT), converted by SYSTRAN, distil-whisper and Mobius Labs
+- [Qt for Python / PySide6](https://doc.qt.io/qtforpython/) (LGPLv3), installed from PyPI, not bundled
+- NVIDIA cuBLAS (NVIDIA license), downloaded by the user from PyPI on demand, never redistributed here
+- silero-vad via faster-whisper (MIT), sounddevice/PortAudio (MIT)
+
+## Development
+```
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+python -m pip install pytest
+python -m pytest -q tests
+```
+Tests cover settings validation, text clean-up, Win32 input structures, and the downloader
+(resume, pause, cancel, checksum failures, path-traversal attempts) against a local fake server.
